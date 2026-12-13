@@ -1,0 +1,94 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+// EasyMod: Hier musst du normalerweise nichts ändern – Name, ID und Autor stehen in gradle.properties.
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+	id "org.jetbrains.kotlin.jvm" version "${kotlin_version}"
+}
+
+version = project.mod_version
+group = project.maven_group
+
+loom {
+	splitEnvironmentSourceSets()
+
+	// Keine eigenen IDE-Startkonfigurationen: in IntelliJ über Gradle starten (runClient),
+	// sonst würden die automatisch erzeugten Dateien (Modelle, Rezepte …) fehlen.
+	runs.configureEach { ideConfigGenerated = false }
+
+	mods {
+		"${project.mod_id}" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+// Erzeugt Modelle, Übersetzungen, Rezepte, Loot und Texturen automatisch
+fabricApi {
+	configureDataGeneration {
+		client = true
+	}
+}
+
+// Die EasyMod-Bibliothek liegt im Ordner "easymod"
+kotlin {
+	sourceSets {
+		main { kotlin.srcDir 'easymod/main' }
+		client { kotlin.srcDir 'easymod/client' }
+	}
+	compilerOptions {
+		jvmTarget = JvmTarget.JVM_25
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	implementation "net.fabricmc:fabric-language-kotlin:${project.fabric_kotlin_version}"
+}
+
+processResources {
+	def props = [
+		version: project.version, mod_id: project.mod_id, mod_name: project.mod_name,
+		mod_description: project.mod_description, mod_author: project.mod_author,
+		mod_license: project.mod_license, mod_main: project.mod_main,
+	]
+	inputs.properties props
+
+	filesMatching("fabric.mod.json") {
+		expand props
+	}
+}
+
+// Datengenerierung nur neu starten, wenn sich Code oder Texturen geändert haben
+tasks.matching { it.name == 'runDatagen' }.configureEach {
+	inputs.files(sourceSets.main.output.classesDirs, sourceSets.client.output.classesDirs).withPropertyName('easyCode')
+	inputs.files(fileTree('textures')).withPropertyName('easyTextures')
+	outputs.dir('src/main/generated').withPropertyName('easyGenerated')
+}
+
+// Vor dem Start und vor dem Bauen der .jar automatisch alle Dateien erzeugen –
+// so klappt es überall gleich: CodeX, IntelliJ, VS Code oder Terminal (./gradlew runClient).
+def easyResources = sourceSets.main.output.resourcesDir
+tasks.matching { it.name == 'runDatagen' }.configureEach {
+	doLast {
+		project.copy {
+			from 'src/main/generated'
+			into easyResources
+		}
+	}
+}
+['runClient', 'runServer', 'jar'].each { name ->
+	tasks.matching { it.name == name }.configureEach { dependsOn 'runDatagen' }
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+}
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
